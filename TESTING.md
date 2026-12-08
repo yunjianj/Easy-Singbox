@@ -35,6 +35,9 @@ bash install.sh
 
 ## 3. DNS-01(Cloudflare) 证书模式
 
+- [ ] 新证书使用 ec-384 签发，HTTP-01 与 DNS-01 均成功；已有 ECC 证书可复用与续期。
+- [ ] 模拟 acme.sh 非权限类错误时，签发失败提示查看上方错误，且不判定 Token 无效。
+
 - [ ] 准备 Cloudflare API Token（Zone:DNS:Edit）
 - [ ] 安装时选 DNS-01，填入 Token，无需 80 端口即可签发
 - [ ] `/etc/sing-box/.cf.env` 存在，权限 600，含 `CF_Token=...`

@@ -258,7 +258,7 @@ cert_issue_http01() {
   fw_detect
   fw_open_http_temp
   info "HTTP-01 签发中（需 80 端口对外可达）: $domain"
-  local args=(--issue -d "$domain" --standalone --keylength ec-256 --server letsencrypt --accountemail no@eff.org)
+  local args=(--issue -d "$domain" --standalone --keylength ec-384 --server letsencrypt --accountemail no@eff.org)
   [[ "$force" == "1" ]] && args+=(--force)
   if ! cert_acme "${args[@]}"; then
     fw_close_http_temp
@@ -293,11 +293,11 @@ cert_issue_dns01_cf() {
     return 0
   fi
   info "DNS-01(Cloudflare) 签发中: $domain"
-  local args=(--issue -d "$domain" --dns dns_cf --keylength ec-256 --server letsencrypt --accountemail no@eff.org)
+  local args=(--issue -d "$domain" --dns dns_cf --keylength ec-384 --server letsencrypt --accountemail no@eff.org)
   [[ "$force" == "1" ]] && args+=(--force)
   if ! cert_acme "${args[@]}"; then
     unset CF_Token
-    error "DNS-01 签发失败：请检查 Cloudflare API Token 是否正确且具有 Zone:DNS 编辑权限"
+    error "DNS-01 签发失败，请查看上方 acme.sh 输出，检查域名、DNS 与 Cloudflare API Token 权限"
     return 1
   fi
   unset CF_Token
@@ -306,7 +306,7 @@ cert_issue_dns01_cf() {
   ok "DNS-01 证书已签发并安装到 $SB_DIR_SSL"
 }
 
-# 交互式 DNS-01 签发：Token 错误/权限不足导致签发失败时，回到输入 Token 步骤重试。
+# 交互式 DNS-01 签发：签发失败时返回 Token 输入步骤重试。
 # 参数：domain [force]；返回 0=签发成功，1=用户取消（留空）或 acme.sh 缺失。
 cert_issue_dns01_cf_retry() {
   local domain=$1 force=${2:-0} token
@@ -320,7 +320,7 @@ cert_issue_dns01_cf_retry() {
     if cert_issue_dns01_cf "$domain" "$token" "$force"; then
       return 0
     fi
-    warn "Token 无效或缺少 Zone:DNS 编辑权限，请重新输入（留空取消）"
+    warn "签发未成功，可重新输入 Cloudflare API Token 重试（留空取消）"
   done
 }
 
