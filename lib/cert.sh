@@ -213,7 +213,7 @@ cert_install_files() {
   cert_acme --install-cert -d "$domain" \
     --key-file      "$SB_DIR_SSL/privkey.pem" \
     --fullchain-file "$SB_DIR_SSL/fullchain.pem" \
-    --reloadcmd "$reload_cmd" --ecc
+    --reloadcmd "$reload_cmd" --ecc || { error "证书安装失败"; return 1; }
   chown root:root "$SB_DIR_SSL/fullchain.pem" "$SB_DIR_SSL/privkey.pem"
   chmod 600 "$SB_DIR_SSL/fullchain.pem" "$SB_DIR_SSL/privkey.pem"
   # 精确授权：仅把 config.json 与证书两文件交给 singbox，敏感文件保持 root:root 600
@@ -250,7 +250,7 @@ cert_issue_http01() {
   # 避免 --issue 因 "Domains not changed. Skipping." 跳过而被误判失败
   if [[ "$force" != "1" ]] && cert_has_valid "$domain"; then
     info "acme.sh 已持有 $domain 的有效证书，直接安装复用"
-    cert_install_files "$domain"
+    cert_install_files "$domain" || return 1
     ok "HTTP-01 证书已安装到 $SB_DIR_SSL（复用既有证书）"
     return 0
   fi
@@ -266,7 +266,7 @@ cert_issue_http01() {
     return 1
   fi
   fw_close_http_temp
-  cert_install_files "$domain"
+  cert_install_files "$domain" || return 1
   ok "HTTP-01 证书已签发并安装到 $SB_DIR_SSL"
 }
 
@@ -287,7 +287,7 @@ cert_issue_dns01_cf() {
   if [[ "$force" != "1" ]] && cert_has_valid "$domain"; then
     unset CF_Token
     info "acme.sh 已持有 $domain 的有效证书，直接安装复用"
-    cert_install_files "$domain"
+    cert_install_files "$domain" || return 1
     cert_save_cf_token "$token"
     ok "DNS-01 证书已安装到 $SB_DIR_SSL（复用既有证书，CF Token 已持久化供续期）"
     return 0
@@ -301,7 +301,7 @@ cert_issue_dns01_cf() {
     return 1
   fi
   unset CF_Token
-  cert_install_files "$domain"
+  cert_install_files "$domain" || return 1
   cert_save_cf_token "$token"
   ok "DNS-01 证书已签发并安装到 $SB_DIR_SSL"
 }
@@ -335,24 +335,67 @@ cert_renew() {
   fi
 }
 
+# 旧版未单独保存验证方式。按当前域名读取 acme.sh 的记录，避免误用历史 Token。
+cert_reissue_saved() {
+  local domain=$1 method="" token=""
+  local conf="$ACME_HOME/${domain}_ecc/$domain.conf"
+  if [[ -r "$conf" ]]; then
+    method=$(sed -n 's/^Le_Webroot=//p' "$conf" | tr -d "'\"")
+  fi
+  case "$method" in
+    no) cert_issue_http01 "$domain" 1 || return 1 ;;
+    dns_cf)
+      if [[ -r "$SB_CF_ENV" ]]; then
+        token=$(sed -n 's/^CF_Token=//p' "$SB_CF_ENV")
+      fi
+      if [[ -z "$token" ]]; then
+        error "缺少已保存的 Cloudflare Token，请选择手动配置"
+        return 1
+      fi
+      cert_issue_dns01_cf "$domain" "$token" 1 || return 1
+      ;;
+    *)
+      error "无法识别 $domain 的原验证方式，请选择手动配置"
+      return 1
+      ;;
+  esac
+  service_reload && service_is_active || { error "证书已安装，服务重载失败"; return 1; }
+  ok "已重签 $domain 的证书并重载服务"
+}
+
 # 变更证书配置（主页面选项 3）
 cert_change() {
-  local domain mode
+  local domain mode action DOMAIN=""
   if [[ ! -f "$SB_CONF" ]]; then
     error "尚未安装，请先执行安装（选项 1）"
     return 1
   fi
-  # acme.sh 缺失时先安装（如上次安装 acme.sh 失败但仍继续的场景）
-  if core_is_arch || [[ ! -x "$ACME_BIN" ]]; then
-    cert_install_acme || return 1
+  if [[ -r "$SB_STATE" ]]; then
+    . "$SB_STATE" || return 1
   fi
-  [[ -f "$SB_STATE" ]] && set -a && . "$SB_STATE" && set +a
-  domain=$(core_prompt "证书域名" "${DOMAIN:-}")
+  echo "  [1] 一键重签（${DOMAIN:-未保存域名}，沿用原验证方式）"
+  echo "  [2] 手动配置域名和验证方式"
+  echo "  [0] 返回"
+  action=$(core_prompt "请选择" "0")
+  case "$action" in
+    1) domain=${DOMAIN:-} ;;
+    2) domain=$(core_prompt "证书域名" "${DOMAIN:-}") ;;
+    0) return 0 ;;
+    *) warn "无效选择"; return 1 ;;
+  esac
   # 输入校验（安全要求）：仅允许域名合法字符，拒绝 /、&、\、空格、换行等，
   # 防止写入 .state 时破坏状态文件或被注入（本脚本以 root 运行，非提权面但属防御缺陷）。
   if [[ ! "$domain" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]]; then
     error "域名格式不合法：仅允许字母、数字、点、连字符"
     return 1
+  fi
+  if core_is_arch || [[ ! -x "$ACME_BIN" ]]; then
+    cert_install_acme || return 1
+  fi
+  if [[ "$action" == 1 ]]; then
+    SB_KEEP_SCREEN=1
+    cert_reissue_saved "$domain"
+    return
   fi
   echo "证书验证方式："
   echo "  [1] HTTP-01（需 80 端口 + 域名 A 记录指向本机）"
