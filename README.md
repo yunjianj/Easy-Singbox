@@ -70,7 +70,7 @@ git clone https://github.com/yunjianj/Easy-Singbox.git && cd Easy-Singbox && bas
 1. **HTTP-01**：域名 A 记录指向本机 IP，签发阶段需 80 端口空闲。脚本在签发前临时放行 80、完成后回收。
 2. **DNS-01 (Cloudflare)**：填入 Cloudflare API Token（需 `Zone:DNS:Edit` 权限），无需 80 端口。Token 持久化于 `/etc/sing-box/.cf.env`（权限 600）以便续期。
 
-证书续期由 acme.sh 自带 cron 负责，续期后执行 `systemctl reload sing-box`。
+证书续期由 acme.sh 自带 cron 负责，sing-box 自动加载原路径下更新的证书和私钥。变更域名时脚本会重建配置、重载服务并刷新节点。
 
 **证书复用与重签**：
 - 卸载时若保留 acme.sh 账户，重装同一域名会**自动复用**既有有效证书（不再重复签发、不报错）；换域名或无有效证书时才真正发起签发。
@@ -112,7 +112,7 @@ sb
 
 ```
 ==============================================================
-      easy-singbox  管理面板  v1.6.9
+      easy-singbox  管理面板  v1.6.10
 --------------------------------------------------------------
  系统      : Debian 12 (Bookworm) x86_64
  指令集    : amd64 (AES-NI: 支持)
@@ -123,7 +123,7 @@ sb
              IPv6 2001:db8::1  |  日本/东京 / 某ISP
  Sing-Box  : 已运行  v1.14.0  (2 协议在线)
              [内核 1.14.x 已达标]
- 脚本版本  : v1.6.9  [已是最新]
+ 脚本版本  : v1.6.10  [已是最新]
 --------------------------------------------------------------
  [1] 一键安装 / 卸载 Sing-Box
  [2] 变更代理配置      (协议 / 端口 / 凭证)
@@ -132,7 +132,7 @@ sb
  [5] 停止 Sing-Box
  [6] 重启 / 查看节点
  [7] 升级内核版本        (适配 sing-box 1.14.x，升到最新补丁)
- [8] 更新脚本            (当前 v1.6.9)
+ [8] 更新脚本            (当前 v1.6.10)
  [9] 诊断与日志        (排查节点不通，生成可发送的报告)
  [10] BBR + FQ 拥塞控制  (一键启用 / 禁用，独立于 sing-box)
  [11] 一键关闭防火墙      (开放所有端口；本脚本不再自动配置防火墙)
@@ -199,7 +199,7 @@ sb log        # 直接查看最近 200 行服务日志
 **双 init 支持（v1.2.0）**
 
 - 新增 `lib/init.sh` init 系统探测层：自动识别 systemd / OpenRC，服务管理（启停/状态/自启/日志）全部按 init 系统适配。Debian/Ubuntu 走 systemd，Alpine 走 OpenRC（`rc-service` / `rc-update`）。
-- OpenRC 下日志写入 `/var/log/sing-box/sing-box.log`，`sb log` / 诊断报告 / 安装提示均已适配；`reload` 语义等价 `restart`（sing-box 不支持 SIGHUP 热重载）。
+- OpenRC 下日志写入 `/var/log/sing-box/sing-box.log`，`sb log` / 诊断报告 / 安装提示均已适配；`reload` 语义等价 `restart`。
 
 ## BBR + FQ 拥塞控制
 

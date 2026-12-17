@@ -18,6 +18,7 @@ Wants=network.target
 Type=simple
 ExecStartPre=$SB_BIN check -c /etc/sing-box/config.json
 ExecStart=$SB_BIN run -c /etc/sing-box/config.json
+ExecReload=/bin/kill -HUP \$MAINPID
 Restart=always
 RestartSec=5
 LimitNOFILE=100000
@@ -34,6 +35,18 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF
+}
+
+# 仅补齐本脚本旧版生成的单元，保留本地其他设置。
+service_upgrade_reload() {
+  [[ "$INIT_SYSTEM" == systemd && -f "$SB_SERVICE" && ! -L "$SB_SERVICE" ]] || return 0
+  grep -q '^ExecReload=' "$SB_SERVICE" && return 0
+  grep -qx 'User=singbox' "$SB_SERVICE" || return 0
+  grep -Fxq "ExecStart=$SB_BIN run -c /etc/sing-box/config.json" "$SB_SERVICE" || return 0
+  sed -i '/^ExecStart=/a\
+ExecReload=/bin/kill -HUP $MAINPID
+' "$SB_SERVICE" || return 1
+  systemctl daemon-reload
 }
 
 # 生成 OpenRC init 脚本（Alpine）
@@ -303,10 +316,10 @@ service_stop() {
 
 service_restart() {
   if [[ "$INIT_SYSTEM" == "openrc" ]]; then
-    rc-service sing-box restart 2>/dev/null || true
+    rc-service sing-box restart 2>/dev/null || return 1
   else
     systemctl daemon-reload
-    systemctl restart sing-box
+    systemctl restart sing-box || return 1
   fi
   # 重建端口跳跃 REDIRECT 规则：规则是非持久的内核状态，重启服务/系统后即失效，
   # 而 .state 里的 HOP_HY2 仍在（节点 URI 会继续带 mport）。不在此重建的话，
@@ -316,12 +329,12 @@ service_restart() {
 
 service_reload() {
   if [[ "$INIT_SYSTEM" == "openrc" ]]; then
-    # OpenRC 的 reload 发 SIGHUP，sing-box 不支持热重载，restart 等价
-    rc-service sing-box restart 2>/dev/null || true
+    # OpenRC 单元使用 restart 应用配置
+    rc-service sing-box restart 2>/dev/null || return 1
   else
-    systemctl reload sing-box 2>/dev/null || systemctl restart sing-box
+    systemctl reload sing-box 2>/dev/null || systemctl restart sing-box || return 1
   fi
-  # 同 service_restart：证书重签（选项 3）、内核升级（选项 7）都会走到这里
+  # 配置变更后恢复跳跃规则
   hop_reapply || true
 }
 

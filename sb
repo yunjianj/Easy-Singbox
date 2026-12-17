@@ -12,7 +12,7 @@ umask 077
 SB_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # 脚本版本（发布新版本时同步修改此常量，并更新仓库根 VERSION 文件）
-SB_SCRIPT_VERSION="1.6.9"
+SB_SCRIPT_VERSION="1.6.10"
 
 # 远程版本检测缓存（best-effort，避免每次打开菜单都请求网络）
 SB_VER_CACHE="$SB_DIR/.script_ver"
@@ -623,11 +623,11 @@ sb_version_menu() {
     else
       error "配置重建失败：已回滚原 config.json"
     fi
-    # 内核已换新但配置可能仍是旧语法（重建失败时），此时 reload 可能直接起不来。
-    # reload 返回成功也只代表 systemd 接受了请求，等一小会儿确认进程真的活着；
+    # 必须重启进程才能加载新二进制。
+    # restart 返回成功也只代表 systemd 接受了请求，等一小会儿确认进程真的活着；
     # 起不来就回滚内核，保证"要么全新配置跑新内核，要么原样不动"，不给半成品。
     local i upgraded=0
-    if service_reload; then
+    if service_restart; then
       for i in $(seq 1 10); do
         service_is_active && { upgraded=1; break; }
         sleep 1
@@ -637,7 +637,7 @@ sb_version_menu() {
       error "新内核下服务未能正常运行，回滚内核到 v$cur"
       if [[ -f "${SB_BIN}.bak" ]]; then
         mv -f "${SB_BIN}.bak" "$SB_BIN"
-        service_reload || true
+        service_restart || true
         ok "已回滚到原内核 v$cur（备份 ${SB_BIN}.bak 已消耗）"
       fi
       error "升级中止。若配置已不匹配当前内核，请执行选项 2 重新生成配置后再升级"
@@ -849,7 +849,7 @@ sb_show_menu() {
       ;;
     6)
       if [[ -x "$SB_BIN" ]]; then
-        service_restart; ok "sing-box 已重启"
+        service_restart && ok "sing-box 已重启" || error "sing-box 重启失败"
       fi
       node_gen || true
       # 节点是用户要长按复制的内容：置 SB_KEEP_SCREEN，让 main_menu 下一轮
@@ -869,6 +869,10 @@ sb_show_menu() {
 
 main_menu() {
   core_root_check
+  if [[ -f "$SB_STATE" ]]; then
+    service_upgrade_reload || warn "旧服务单元更新失败，请检查 systemd"
+    cert_upgrade_reload || warn "旧证书回调清理失败，请检查 acme.sh 配置"
+  fi
   while true; do
     sb_show_menu || true
     # 上一轮打印了需要阅读/复制的长内容（节点 URI）时，本轮 sb_show_menu 没有

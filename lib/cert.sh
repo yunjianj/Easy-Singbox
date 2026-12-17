@@ -203,19 +203,12 @@ cert_install_acme() {
 cert_install_files() {
   local domain=$1
   mkdir -p "$SB_DIR_SSL"
-  # 根据 init 系统选择 reloadcmd：OpenRC 下 rc-service restart，systemd 下 systemctl reload
-  local reload_cmd
-  if [[ "$INIT_SYSTEM" == "openrc" ]]; then
-    reload_cmd="rc-service sing-box restart 2>/dev/null || true"
-  else
-    reload_cmd="systemctl is-enabled sing-box >/dev/null 2>&1 && systemctl reload sing-box || true"
-  fi
+  # sing-box 监视固定路径，acme.sh 安装证书时同时清除旧的重载回调。
   cert_acme --install-cert -d "$domain" \
     --key-file      "$SB_DIR_SSL/privkey.pem" \
     --fullchain-file "$SB_DIR_SSL/fullchain.pem" \
-    --reloadcmd "$reload_cmd" --ecc || { error "证书安装失败"; return 1; }
-  chown root:root "$SB_DIR_SSL/fullchain.pem" "$SB_DIR_SSL/privkey.pem"
-  chmod 600 "$SB_DIR_SSL/fullchain.pem" "$SB_DIR_SSL/privkey.pem"
+    --ecc || { error "证书安装失败"; return 1; }
+  chmod 600 "$SB_DIR_SSL/fullchain.pem" "$SB_DIR_SSL/privkey.pem" || return 1
   # 精确授权：仅把 config.json 与证书两文件交给 singbox，敏感文件保持 root:root 600
   service_grant_conf
 }
@@ -324,15 +317,29 @@ cert_issue_dns01_cf_retry() {
   done
 }
 
-# 续期（依赖 acme.sh cron；签发时已写入 reloadcmd）
+# 仅移除本脚本写入的旧回调，保留用户自定义命令及其他证书的设置。
+cert_upgrade_reload() {
+  local domain conf callback encoded saved
+  domain=$(sed -n 's/^DOMAIN=//p' "$SB_STATE") || return 1
+  [[ "$domain" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || return 0
+  conf="$ACME_HOME/${domain}_ecc/$domain.conf"
+  [[ -f "$conf" && ! -L "$conf" ]] || return 0
+  saved=$(sed -n 's/^Le_ReloadCmd=//p' "$conf") || return 1
+  [[ -n "$saved" ]] || return 0
+  for callback in 'rc-service sing-box restart 2>/dev/null || true' \
+      'systemctl is-enabled sing-box >/dev/null 2>&1 && systemctl reload sing-box || true'; do
+    encoded=$(printf '%s' "$callback" | openssl base64 -A) || return 1
+    if [[ "$saved" == "'$callback'" || "$saved" == "'__ACME_BASE64__START_${encoded}__ACME_BASE64__END_'" ]]; then
+      sed -i '/^Le_ReloadCmd=/d' "$conf" || return 1
+      return 0
+    fi
+  done
+}
+
 cert_renew() {
   [[ -r "$SB_CF_ENV" ]] && set -a && . "$SB_CF_ENV" && set +a
-  cert_acme --renew-all --ecc || cert_acme --cron
-  if [[ "$INIT_SYSTEM" == "openrc" ]]; then
-    ok "续期检查完成（acme.sh cron 会自动续期，reloadcmd 指向 rc-service sing-box restart）"
-  else
-    ok "续期检查完成（acme.sh cron 会自动续期，reloadcmd 指向 systemctl reload sing-box）"
-  fi
+  cert_acme --renew-all --ecc || cert_acme --cron || return 1
+  ok "续期检查完成，sing-box 会自动加载更新的证书"
 }
 
 # 旧版未单独保存验证方式。按当前域名读取 acme.sh 的记录，避免误用历史 Token。
@@ -359,8 +366,7 @@ cert_reissue_saved() {
       return 1
       ;;
   esac
-  service_reload && service_is_active || { error "证书已安装，服务重载失败"; return 1; }
-  ok "已重签 $domain 的证书并重载服务"
+  ok "已重签 $domain 的证书，sing-box 会自动加载"
 }
 
 # 变更证书配置（主页面选项 3）
@@ -409,13 +415,14 @@ cert_change() {
   else
     cert_issue_http01 "$domain" 1 || return 1
   fi
-  # 更新 state 中的域名：不经 sed（域名已校验，字符集内无元字符），
-  # 覆盖式重建文件——保留其它字段行、替换 DOMAIN 行，同目录 tmp + mv 原子写入。
-  local tmp="${SB_STATE}.new.$$"
-  [[ -f "$SB_STATE" ]] && grep -v '^DOMAIN=' "$SB_STATE" > "$tmp" 2>/dev/null || true
-  printf 'DOMAIN=%s\n' "$domain" >> "$tmp"
-  chmod 600 "$tmp" 2>/dev/null || true
-  mv -f "$tmp" "$SB_STATE" 2>/dev/null || { printf 'DOMAIN=%s\n' "$domain" >> "$SB_STATE"; rm -f "$tmp"; }
-  service_reload
-  ok "证书配置已变更并 reload"
+  if [[ "$domain" != "${DOMAIN:-}" ]]; then
+    # 域名变化也会改变 inbound 的 server_name 和节点 URI。
+    config_rebuild_from_state "$domain" || return 1
+    service_reload || { error "域名已变更，服务重载失败"; return 1; }
+    SB_KEEP_SCREEN=1
+    node_gen || return 1
+    ok "域名已变更，已重载配置并刷新节点"
+  else
+    ok "证书已更新，sing-box 会自动加载"
+  fi
 }

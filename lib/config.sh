@@ -323,12 +323,12 @@ config_change() {
   config_gen "$domain" "$port_any" "$port_hy2" "$port_tuic" \
              "$pass_any" "$pass_hy2" "$pass_tuic" "$uuid_tuic" "$obfs" "$hop" \
              "$protos" "$port_socks" "$user_socks" "$pass_socks"
-  service_reload
+  service_reload || { error "代理配置重载失败"; return 1; }
   ok "代理配置已变更并 reload"
   node_gen
 }
 
-# 从 .state 恢复既有参数并按基线语法重新生成 config.json。
+# 从 .state 恢复既有参数并按基线语法重新生成 config.json。可选参数 1 覆盖域名。
 # 供内核升级（选项 7）后调用：把旧脚本版本（v1.3.x 及更早的 1.13 语法/无 socks 字段）
 # 生成的存量 config.json 平滑重建为本脚本基线大版本的最新语法，代理参数保持不变。
 # 重建失败会回滚旧配置；新装/基线内补丁升级时配置文件本就正确，重建是幂等安全操作。
@@ -364,7 +364,7 @@ config_rebuild_from_state() {
 
   local bak="${SB_CONF}.pre-ver.$$"
   [[ -f "$SB_CONF" ]] && cp -f "$SB_CONF" "$bak" 2>/dev/null || true
-  if config_gen "${DOMAIN:-}" "$p_any" "$p_hy2" "$p_tuic" \
+  if config_gen "${1:-${DOMAIN:-}}" "$p_any" "$p_hy2" "$p_tuic" \
                 "${PASS_ANYTLS:-}" "${PASS_HY2:-}" "${PASS_TUIC:-}" "${UUID_TUIC:-}" \
                 "${OBS_HY2:-}" "${HOP_HY2:-}" "$protos" "$p_socks" \
                 "${USER_SOCKS:-}" "${PASS_SOCKS:-}"; then

@@ -64,11 +64,11 @@ openssl s_client -connect <DOMAIN>:<PORT_HY2> -servername <DOMAIN> </dev/null 2>
 - [ ] 选项 2 可关闭项能真正关闭：在跳跃段 / obfs / SOCKS5 用户名密码提示中输入 `-`，对应配置被清除（`HOP_HY2` 为空且节点无 `mport` / `OBS_HY2` 为空 / socks inbound 无 `users` 块）；全回车则保持旧值不变
 - [ ] 选项 2 未选 Hysteria2（如改选 `ac`）时**不询问** obfs / 跳跃段；`OBS_HY2` 保留、`HOP_HY2` 被清空并提示「已清除原有端口跳跃段」；节点 URI 只含已启用协议
 - [ ] 选项 2 重新选回 Hysteria2 时，obfs 提示带出保留的旧值，跳跃段默认为空（需重新输入，如 `50001-51000`）
-- [ ] 选项 3 变更证书配置（切验证方式/改域名/强制重签）后 reload 成功
+- [ ] 选项 3 同域名重签后 PID 不变，改域名后配置与节点同步更新
 
 ## 7. 证书续期演练
 
-- [ ] 临时调短 acme.sh 续期间隔或手动 `acme.sh --renew-all`，确认 reloadcmd 执行 `systemctl reload sing-box` 且服务不中断
+- [ ] 临时调短 acme.sh 续期间隔或手动 `acme.sh --renew-all`，确认新连接使用更新后的证书且服务 PID 不变
 
 ## 8. 内核升级与版本支持检测（非 Arch Linux）
 
@@ -142,6 +142,6 @@ iptables -t nat -S PREROUTING | grep -c easy-singbox-hop   # 应为 0
 - [ ] §13 自动结论**指向服务端跳跃规则缺失**，明确说明「不是客户端问题」，并给出「执行选项 4 或 6 重建」的修复步骤
 - [ ] 执行选项 6（重启/查看节点）后 `iptables -t nat -S PREROUTING | grep -c easy-singbox-hop` 恢复为 1，客户端 mport 恢复可用
 - [ ] 执行选项 4（启动）同样能重建（服务已在运行时也生效）
-- [ ] 执行选项 3（变更证书）与选项 7（升级内核）后规则仍在（这两条路径经 `service_reload`）
+- [ ] 执行选项 3（变更证书）与选项 7（升级内核）后规则仍在（同域名重签保留规则，升级内核通过重启重建）
 - [ ] `.state` 的 `HOP_HY2` 在上述过程中**不被删除**（只有 `config_gen` 有权因规则建立失败而删键）
 - [ ] 未配置跳跃的机器：§9 显示「未配置端口跳跃」，不出现任何 `[异常]` 误报
